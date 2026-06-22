@@ -8,7 +8,9 @@ from redmine_github.controllers.import_controller import (
     estimate_hours,
     estimate_spent_hours,
 )
+from redmine_github.config import RedmineConfig
 from redmine_github.models import Commit
+from redmine_github.services.redmine_service import RedmineService
 from redmine_github.views.cli_view import print_skipped_existing
 from redmine_github.views.cli_view import print_skipped_time_entry
 
@@ -30,6 +32,7 @@ def test_issue_fields() -> None:
             author="Developer",
             project_id=17,
             tracker_id=3,
+            parent_issue_id=456,
             assigned_to_id=28,
             status_id=5,
             done_ratio=100,
@@ -46,6 +49,7 @@ def test_issue_fields() -> None:
     assert "Commit date: 2026-06-22" in draft.description
     assert "Body text" in draft.description
     assert draft.note == "Body text"
+    assert draft.parent_issue_id == 456
     assert draft.assigned_to_id == 28
     assert draft.status_id == 5
     assert draft.done_ratio == 100
@@ -79,7 +83,7 @@ def test_estimate_hours_keyword_range() -> None:
 def test_ai_score_is_omitted_when_it_cannot_be_below_estimate() -> None:
     draft = draft_from_commit(
         Commit("abc1234", "abc123456789", "2026-06-22", "Tiny task", ""),
-        ImportOptions(".", "", "", 0, "", 17, 3, None, None, None, 1.0, None, 9, 12, "[git] ", False),
+        ImportOptions(".", "", "", 0, "", 17, 3, None, None, None, None, 1.0, None, 9, 12, "[git] ", False),
     )
     assert draft.estimated_hours == 1.0
     assert draft.ai_score is None
@@ -90,7 +94,7 @@ def test_ai_score_is_omitted_when_it_cannot_be_below_estimate() -> None:
 def test_skip_message() -> None:
     draft = draft_from_commit(
         Commit("abc1234", "abc123456789", "2026-06-22", "Add thing", ""),
-        ImportOptions(".", "", "", 0, "", 17, 3, None, None, None, None, None, None, None, "[git] ", False),
+        ImportOptions(".", "", "", 0, "", 17, 3, None, None, None, None, None, None, None, None, "[git] ", False),
     )
     output = StringIO()
     with redirect_stdout(output):
@@ -103,10 +107,46 @@ def test_skip_message() -> None:
     assert output.getvalue().strip() == "skipped time entry #123: hours below Redmine minimum 0.5"
 
 
+def test_create_issue_payload_includes_parent_issue_id() -> None:
+    service = RedmineService(RedmineConfig("http://redmine.example", "key", True))
+    captured: dict[str, object] = {}
+
+    class Response:
+        def json(self) -> dict[str, object]:
+            return {"issue": {"id": 123}}
+
+    def fake_post(path: str, payload: dict[str, object], error_prefix: str) -> Response:
+        captured["path"] = path
+        captured["payload"] = payload
+        captured["error_prefix"] = error_prefix
+        return Response()
+
+    service._post = fake_post  # type: ignore[method-assign]
+    draft = draft_from_commit(
+        Commit("abc1234", "abc123456789", "2026-06-22", "Add thing", ""),
+        ImportOptions(".", "", "", 0, "", 17, 3, 456, None, None, None, None, None, None, None, "[git] ", False),
+    )
+
+    assert service.create_issue(17, draft, 3) == {"id": 123}
+    assert captured["path"] == "/issues.json"
+    assert captured["payload"] == {
+        "issue": {
+            "project_id": 17,
+            "subject": "[git] Add thing",
+            "description": "Git commit: abc123456789\nCommit date: 2026-06-22\nAI Score: 1 hours (25%)",
+            "tracker_id": 3,
+            "parent_issue_id": 456,
+            "done_ratio": 100,
+            "estimated_hours": 2.5,
+        }
+    }
+
+
 if __name__ == "__main__":
     test_issue_fields()
     test_estimate_spent_hours_stays_below_estimate()
     test_estimate_hours_keyword_range()
     test_ai_score_is_omitted_when_it_cannot_be_below_estimate()
     test_skip_message()
+    test_create_issue_payload_includes_parent_issue_id()
     print("ok")

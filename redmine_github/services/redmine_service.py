@@ -33,6 +33,8 @@ class RedmineService:
         }
         if tracker_id:
             issue["tracker_id"] = tracker_id
+        if draft.parent_issue_id:
+            issue["parent_issue_id"] = draft.parent_issue_id
         if draft.assigned_to_id:
             issue["assigned_to_id"] = draft.assigned_to_id
         if draft.status_id:

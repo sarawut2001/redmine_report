@@ -46,6 +46,7 @@ python3 main.py --repo /path/to/github/repo --limit 1 \
 ค่า default ตอน `--post`:
 
 - มอบหมายให้ user เจ้าของ API key
+- ผูก Parent task เมื่อมี `REDMINE_PARENT_ISSUE_ID`
 - status เป็น `Closed`
 - `% สำเร็จ` เป็น `100`
 - `เวลาที่ใช้โดยประมาณ` ประเมินจาก keyword ใน commit ช่วง `0.5-18` ชั่วโมง
