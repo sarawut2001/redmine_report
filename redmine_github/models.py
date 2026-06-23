@@ -10,6 +10,12 @@ class Commit:
     date: str
     subject: str
     body: str
+    files_changed: int = 0
+    insertions: int = 0
+    deletions: int = 0
+    changed_paths: tuple[str, ...] = ()
+    committed_at: str = ""
+    minutes_since_previous_same_day: int | None = None
 
 
 @dataclass(frozen=True)

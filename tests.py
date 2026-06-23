@@ -3,13 +3,14 @@ from io import StringIO
 
 from redmine_github.controllers.import_controller import (
     ImportOptions,
+    cap_daily_spent_hours,
     draft_from_commit,
     estimate_ai_hours,
     estimate_hours,
     estimate_spent_hours,
 )
 from redmine_github.config import RedmineConfig
-from redmine_github.models import Commit
+from redmine_github.models import Commit, IssueDraft
 from redmine_github.services.redmine_service import RedmineService
 from redmine_github.views.cli_view import print_skipped_existing
 from redmine_github.views.cli_view import print_skipped_time_entry
@@ -74,10 +75,104 @@ def test_estimate_spent_hours_stays_below_estimate() -> None:
 def test_estimate_hours_keyword_range() -> None:
     assert estimate_hours(Commit("", "", "", "docs typo", "")) == 0.5
     assert estimate_hours(Commit("", "", "", "init", "")) == 1.0
-    assert estimate_hours(Commit("", "", "", "fix bug", "")) == 2.5
-    assert estimate_hours(Commit("", "", "", "feature report api", "")) == 4.0
-    assert estimate_hours(Commit("", "", "", "refactor integration workflow", "")) == 8.0
-    assert estimate_hours(Commit("", "", "", "architecture migration multi-day", "")) == 18.0
+    assert estimate_hours(Commit("", "", "", "fix bug", "")) == 2.0
+    assert estimate_hours(Commit("", "", "", "feature report api", "")) == 5.0
+    assert estimate_hours(Commit("", "", "", "refactor integration workflow", "")) == 5.0
+    assert estimate_hours(Commit("", "", "", "architecture migration multi-day", "")) == 9.5
+    assert estimate_hours(Commit("", "", "", "Merge branch 'dev' into main", "")) == 0.25
+    assert estimate_hours(Commit("", "", "", "แก้ไขบัคการจ่ายเงิน", "")) == 2.0
+    assert estimate_hours(Commit("", "", "", "เพิ่มตัวกรองวันครบกำหนดรายการวางบิล", "")) == 3.0
+    assert estimate_hours(Commit("", "", "", "ปรับ Responsive Mobile Layout หลายหน้าหลักของระบบ", "", 12, 400, 120)) == 10.0
+
+
+def test_estimate_hours_uses_commit_gap_as_soft_cap() -> None:
+    assert estimate_hours(Commit("", "", "", "feature report api", "")) == 5.0
+    assert (
+        estimate_hours(
+            Commit(
+                "",
+                "",
+                "",
+                "feature report api",
+                "",
+                minutes_since_previous_same_day=20,
+            )
+        )
+        == 2.0
+    )
+    assert (
+        estimate_hours(
+            Commit(
+                "",
+                "",
+                "",
+                "feature report api",
+                "",
+                minutes_since_previous_same_day=60,
+            )
+        )
+        == 3.0
+    )
+    assert (
+        estimate_hours(
+            Commit(
+                "",
+                "",
+                "",
+                "feature report api",
+                "",
+                minutes_since_previous_same_day=180,
+            )
+        )
+        == 5.0
+    )
+
+
+def test_estimate_hours_does_not_gap_cap_large_diffs() -> None:
+    assert (
+        estimate_hours(
+            Commit(
+                "",
+                "",
+                "",
+                "feature report api",
+                "",
+                files_changed=12,
+                insertions=500,
+                deletions=300,
+                minutes_since_previous_same_day=20,
+            )
+        )
+        == 7.0
+    )
+
+
+def test_daily_spent_hours_are_capped_to_eight_hours() -> None:
+    commit_drafts = [
+        (
+            Commit(str(index), str(index), "2026-06-22", f"feature {index}", ""),
+            IssueDraft(subject=f"feature {index}", description="", spent_hours=3.0),
+        )
+        for index in range(4)
+    ]
+
+    capped = cap_daily_spent_hours(commit_drafts)
+
+    assert [draft.spent_hours for _commit, draft in capped] == [2.0, 2.0, 2.0, 2.0]
+    assert sum(draft.spent_hours or 0 for _commit, draft in capped) == 8.0
+
+
+def test_daily_spent_cap_is_grouped_by_commit_date() -> None:
+    commit_drafts = [
+        (Commit("1", "1", "2026-06-21", "feature 1", ""), IssueDraft("feature 1", "", spent_hours=6.0)),
+        (Commit("2", "2", "2026-06-21", "feature 2", ""), IssueDraft("feature 2", "", spent_hours=6.0)),
+        (Commit("3", "3", "2026-06-22", "feature 3", ""), IssueDraft("feature 3", "", spent_hours=6.0)),
+    ]
+
+    capped = cap_daily_spent_hours(commit_drafts)
+
+    assert sum(draft.spent_hours or 0 for commit, draft in capped if commit.date == "2026-06-21") == 8.0
+    assert sum(draft.spent_hours or 0 for commit, draft in capped if commit.date == "2026-06-22") == 6.0
 
 
 def test_ai_score_is_omitted_when_it_cannot_be_below_estimate() -> None:
@@ -137,7 +232,7 @@ def test_create_issue_payload_includes_parent_issue_id() -> None:
             "tracker_id": 3,
             "parent_issue_id": 456,
             "done_ratio": 100,
-            "estimated_hours": 2.5,
+            "estimated_hours": 3.0,
         }
     }
 
@@ -146,6 +241,10 @@ if __name__ == "__main__":
     test_issue_fields()
     test_estimate_spent_hours_stays_below_estimate()
     test_estimate_hours_keyword_range()
+    test_estimate_hours_uses_commit_gap_as_soft_cap()
+    test_estimate_hours_does_not_gap_cap_large_diffs()
+    test_daily_spent_hours_are_capped_to_eight_hours()
+    test_daily_spent_cap_is_grouped_by_commit_date()
     test_ai_score_is_omitted_when_it_cannot_be_below_estimate()
     test_skip_message()
     test_create_issue_payload_includes_parent_issue_id()
